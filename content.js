@@ -384,15 +384,26 @@
     return m ? m[1] : "";
   }
 
+  function isRepostInnerArticle(innerArt, outerArticle) {
+    if (!innerArt || !outerArticle || innerArt === outerArticle || !outerArticle.contains(innerArt)) return false;
+    const qWrap = innerArt.closest?.('[data-slot="embedded-tweet-frame"], .embedded-tweet');
+    if (qWrap && qWrap !== outerArticle && outerArticle.contains(qWrap)) return false;
+    const roleLink = innerArt.closest?.('[role="link"]');
+    if (roleLink && roleLink !== outerArticle && outerArticle.contains(roleLink)) return false;
+    return Boolean(innerArt.querySelector(ACTION_BAR_SEL) || innerArt.querySelector('[data-post-avatar="true"]'));
+  }
+
   function isInsideQuote(el, outerArticle) {
     if (!el) return false;
-    const frame = el.closest?.('[data-slot="embedded-tweet-frame"]');
+    const frame = el.closest?.('[data-slot="embedded-tweet-frame"], .embedded-tweet');
     if (frame && (!outerArticle || (frame !== outerArticle && outerArticle.contains(frame)))) return true;
     if (outerArticle) {
-      const innerArt = el.closest?.("article");
-      if (innerArt && innerArt !== outerArticle && outerArticle.contains(innerArt)) return true;
       const roleLink = el.closest?.('[role="link"]');
       if (roleLink && roleLink !== outerArticle && outerArticle.contains(roleLink)) return true;
+      const innerArt = el.closest?.("article");
+      if (innerArt && innerArt !== outerArticle && outerArticle.contains(innerArt)) {
+        return !isRepostInnerArticle(innerArt, outerArticle);
+      }
       return false;
     }
     const roleLink = el.closest?.('[role="link"]');
@@ -403,13 +414,20 @@
 
   function getQuoteFrame(el, outerArticle) {
     if (!el) return null;
-    const frame = el.closest?.('[data-slot="embedded-tweet-frame"]');
+    const frame = el.closest?.('[data-slot="embedded-tweet-frame"], .embedded-tweet');
     if (frame && (!outerArticle || (frame !== outerArticle && outerArticle.contains(frame)))) return frame;
     if (outerArticle) {
-      const innerArt = el.closest?.("article");
-      if (innerArt && innerArt !== outerArticle && outerArticle.contains(innerArt)) return innerArt;
       const roleLink = el.closest?.('[role="link"]');
       if (roleLink && roleLink !== outerArticle && outerArticle.contains(roleLink)) return roleLink;
+      const innerArt = el.closest?.("article");
+      if (
+        innerArt &&
+        innerArt !== outerArticle &&
+        outerArticle.contains(innerArt) &&
+        !isRepostInnerArticle(innerArt, outerArticle)
+      ) {
+        return innerArt;
+      }
     }
     return null;
   }

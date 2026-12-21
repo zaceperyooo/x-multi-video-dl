@@ -1463,3 +1463,155 @@ test("XDS thread detection & virtualizer drift: never merges unrelated next twee
 
   inst.cleanup();
 });
+
+test("XDS reposted tweet (nested <article> wrapper + quote): injects shot & video buttons and captures full repost cleanly", async () => {
+  const doc = createFakeDom();
+  const main = doc.createElement("main");
+  const ul = doc.createElement("ul");
+  const li = doc.createElement("li");
+
+  // Exact XDS 2026 repost structure (nv -> outer <article> wrapping reposter banner + g1 inner <article> + quote <article>)
+  const entryWrap = doc.createElement("div");
+  entryWrap.setAttribute("role", "article");
+  entryWrap.setAttribute("data-href", "/croissanthology/status/2134000000000000001");
+
+  const outerArt = doc.createElement("article");
+  outerArt.className = "flex flex-col gap-1";
+  outerArt.setAttribute("role", "none");
+  outerArt.getBoundingClientRect = () => ({ left: 260, top: 40, right: 857, bottom: 440, width: 597, height: 400 });
+
+  const repostBanner = doc.createElement("div");
+  repostBanner.className = "flex items-center gap-2";
+  const reposterLink = doc.createElement("a");
+  reposterLink.setAttribute("href", "/hopehopeshoping");
+  reposterLink.textContent = "hope hopes hoping reposted";
+  repostBanner.appendChild(reposterLink);
+  outerArt.appendChild(repostBanner);
+
+  const innerArt = doc.createElement("article");
+  innerArt.className = "flex flex-col gap-1";
+  innerArt.setAttribute("role", "none");
+  innerArt.getBoundingClientRect = () => ({ left: 260, top: 64, right: 857, bottom: 440, width: 597, height: 376 });
+
+  const avatar = doc.createElement("div");
+  avatar.setAttribute("data-post-avatar", "true");
+  avatar.getBoundingClientRect = () => ({ left: 272, top: 68, right: 312, bottom: 108, width: 40, height: 40 });
+  innerArt.appendChild(avatar);
+
+  const authorRow = doc.createElement("div");
+  authorRow.className = "x-middot-group";
+  const authorLink = doc.createElement("a");
+  authorLink.setAttribute("href", "/croissanthology");
+  authorLink.textContent = "croissanthohohology";
+  authorRow.appendChild(authorLink);
+  innerArt.appendChild(authorRow);
+
+  // Quoted tweet nested inside the reposted tweet
+  const quoteFrame = doc.createElement("div");
+  quoteFrame.setAttribute("role", "link");
+  quoteFrame.setAttribute("data-slot", "embedded-tweet-frame");
+  quoteFrame.setAttribute("data-href", "/peterbarnett_/status/2133999999999999999");
+  quoteFrame.className = "embedded-tweet border-normal rounded-2xl border";
+  const quoteArt = doc.createElement("article");
+  const quoteVideo = doc.createElement("div");
+  quoteVideo.setAttribute("role", "group");
+  quoteVideo.setAttribute("aria-label", "Video");
+  quoteVideo.setAttribute("data-press-control", "");
+  const qVidEl = doc.createElement("video");
+  qVidEl.poster = "https://pbs.twimg.com/amplify_video_thumb/999/img/q.jpg";
+  quoteVideo.appendChild(qVidEl);
+  quoteArt.appendChild(quoteVideo);
+  quoteFrame.appendChild(quoteArt);
+  innerArt.appendChild(quoteFrame);
+
+  // Engagement bar inside inner <article>
+  const actionGroup = doc.createElement("div");
+  actionGroup.setAttribute("role", "group");
+  actionGroup.getBoundingClientRect = () => ({ left: 260, top: 404, right: 857, bottom: 432, width: 597, height: 28 });
+  const replyWrap = doc.createElement("div");
+  replyWrap.setAttribute("data-engagement-action", "reply");
+  actionGroup.appendChild(replyWrap);
+  const bmWrap = doc.createElement("span");
+  bmWrap.setAttribute("data-engagement-action", "bookmark");
+  actionGroup.appendChild(bmWrap);
+  innerArt.appendChild(actionGroup);
+
+  outerArt.appendChild(innerArt);
+  entryWrap.appendChild(outerArt);
+  li.appendChild(entryWrap);
+  ul.appendChild(li);
+  main.appendChild(ul);
+  doc.body.appendChild(main);
+
+  let capturedCanvasH = 0;
+  let savedFilename = "";
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (tag === "canvas") {
+      el.getContext = () => ({ fillRect() {}, drawImage() {} });
+      el.toBlob = (cb) => {
+        capturedCanvasH = el.height;
+        cb({ size: 4096 });
+      };
+      el.toDataURL = () => "data:image/png;base64,AA==";
+    }
+    return el;
+  };
+
+  const chromeMock = {
+    i18n: { getUILanguage: () => "en" },
+    runtime: {
+      id: "ext-xds-repost",
+      lastError: null,
+      sendMessage: (p, cb) => {
+        if (p.type === "CAPTURE_VISIBLE_TAB") {
+          cb({ ok: true, dataUrl: "data:image/png;base64,AA==" });
+          return;
+        }
+        if (p.type === "DOWNLOAD_VIDEO") {
+          savedFilename = p.filename || "";
+        }
+        cb({ ok: true, downloadId: 1 });
+      },
+    },
+  };
+
+  const inst = loadContentSandbox(doc, chromeMock);
+  inst.sandbox.Image = class FakeImage {
+    set src(_v) {
+      this.naturalWidth = 1280;
+      this.naturalHeight = 900;
+      setImmediate(() => this.onload && this.onload());
+    }
+  };
+  inst.sandbox.ClipboardItem = class FakeClipboardItem {
+    constructor(map) { this.map = map; }
+  };
+  inst.windowObj.innerWidth = 1280;
+  inst.windowObj.innerHeight = 900;
+  inst.windowObj.scrollX = 0;
+  inst.windowObj.scrollY = 0;
+  inst.windowObj.scrollTo = () => {};
+  inst.windowObj.devicePixelRatio = 1;
+  inst.windowObj.getComputedStyle = () => ({
+    position: "static",
+    backgroundColor: "#000000",
+    borderLeftWidth: "0",
+    borderRightWidth: "0",
+  });
+
+  // 1. Reposted tweet MUST get strictly 1 screenshot button and 1 video action button in inner action bar
+  assert.equal(actionGroup.querySelectorAll(".xmvdl-shot-btn").length, 1, "reposted tweet must get 1 screenshot button");
+  assert.equal(actionGroup.querySelectorAll(".xmvdl-action-btn").length, 1, "reposted tweet with video must get 1 action button");
+  assert.equal(quoteFrame.querySelectorAll(".xmvdl-shot-btn").length, 0, "quoted card inside repost must never get shot button");
+
+  // 2. Right-click shot button saves full repost (outer <article>) with original tweet author, NOT reposter & NOT bogus thread menu
+  const shotBtn = actionGroup.querySelector(".xmvdl-shot-btn");
+  await shotBtn.dispatch("contextmenu");
+  assert.equal(doc.querySelector(".xmvdl-menu"), null, "standalone repost must never trigger thread menu");
+  assert.equal(capturedCanvasH, 428, `captured height must cover outer repost article (400 + 28 = 428), got ${capturedCanvasH}`);
+  assert.equal(savedFilename, "x_shot_croissanthology_2134000000000000001.png", "filename must use original tweet author, not reposter");
+
+  inst.cleanup();
+});
